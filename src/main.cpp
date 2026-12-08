@@ -95,7 +95,7 @@ const uint8_t expressions_size = 6;
 Expression current_expression = expressions[0];
 uint8_t expression_idx = 0;
 
-const uint8_t NUM_FACES = 4;
+const uint8_t NUM_FACES = 5;
 Face* faces[NUM_FACES];
 uint8_t face_idx = 0;
 ColorPalette* color_palettes[NUM_FACES];
@@ -175,6 +175,9 @@ void setup() {
   faces[3] = new stackchan::display::OmegaFace();
   color_palettes[3] = new ColorPalette();
   // assignFbkPalette(color_palettes[3]);
+  // single bullseye eye
+  faces[4] = new stackchan::display::MonoEyeFace();
+  color_palettes[4] = new ColorPalette();
   // pink demon
   // faces[4] = new PinkDemonFace();
   // color_palettes[4] = new ColorPalette();
