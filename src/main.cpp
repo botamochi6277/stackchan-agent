@@ -22,6 +22,7 @@
 #include "BatteryMonitor.hpp"
 #include "Behavior.hpp"
 #include "ExpressionVoice.hpp"
+#include "FaceSettingsStore.hpp"
 #include "SoundMonitor.hpp"
 #include "BLEStackchanService.hpp"
 #include "PaletteExamples.hpp"
@@ -98,6 +99,8 @@ uint8_t expression_idx = 0;
 const uint8_t NUM_FACES = 5;
 Face* faces[NUM_FACES];
 uint8_t face_idx = 0;
+const uint8_t kDefaultFaceIdx = 2;  // used when no face is saved
+stackchan::settings::FaceSettingsStore face_settings;
 ColorPalette* color_palettes[NUM_FACES];
 
 void registerFaces();
@@ -184,7 +187,9 @@ void setup() {
   // assignPinkDemonPalette(color_palettes[4]);
 
   display.getCanvas().setColorDepth(8);  // start drawing w/ 8bit color mode
-  face_idx = 2;
+  // the face that was shown before the power was turned off
+  face_idx = face_settings.loadFaceIndex(NUM_FACES, kDefaultFaceIdx);
+  M5_LOGI("face: %u", face_idx);
   display.setColorPalette(color_palettes[face_idx]);
   display.setFace(faces[face_idx]);
   // display.getFace()->autoScale();
@@ -472,6 +477,7 @@ void changeFace(int8_t delta) {
 
   display.setFace(faces[face_idx]);
   display.setColorPalette(color_palettes[face_idx]);
+  face_settings.saveFaceIndex(face_idx);  // keep it over a power cycle
 }
 
 void changeExpression(int8_t delta) {
