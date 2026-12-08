@@ -24,6 +24,8 @@
 #include "ExpressionVoice.hpp"
 #include "FaceSettingsStore.hpp"
 #include "SoundMonitor.hpp"
+#include "UiGesture.hpp"
+#include "UiState.hpp"
 #include "BLEStackchanService.hpp"
 #include "PaletteExamples.hpp"
 
@@ -89,6 +91,11 @@ Face* faces[NUM_FACES];
 uint8_t face_idx = 0;
 const uint8_t kDefaultFaceIdx = 2;  // used when no face is saved
 stackchan::settings::FaceSettingsStore face_settings;
+
+// Phase 1 of ui.md: the gestures and the screen the UI would show are only
+// logged; the old flick handling below still does the work.
+stackchan::ui::GestureRecognizer gesture_recognizer;
+stackchan::ui::UiState shadow_ui_state = stackchan::ui::UiState::kFace;
 ColorPalette* color_palettes[NUM_FACES];
 
 void registerFaces();
@@ -252,6 +259,18 @@ void setup() {
 
              if (M5.Touch.isEnabled()) {
                auto t = M5.Touch.getDetail();
+               auto g = gesture_recognizer.update(t.isPressed(), t.x, t.y,
+                                                  millis());
+               if (g != stackchan::ui::Gesture::kNone) {
+                 auto next = stackchan::ui::nextState(shadow_ui_state, g);
+                 M5_LOGI("gesture: %s (start %d,%d) ui: %s -> %s",
+                         stackchan::ui::gestureName(g),
+                         gesture_recognizer.startX(),
+                         gesture_recognizer.startY(),
+                         stackchan::ui::stateName(shadow_ui_state),
+                         stackchan::ui::stateName(next));
+                 shadow_ui_state = next;
+               }
                if (t.wasFlicked()) {
                  auto dx = t.distanceX();
                  auto dy = t.distanceY();
