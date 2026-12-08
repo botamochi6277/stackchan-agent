@@ -27,20 +27,8 @@
 #include "BLEStackchanService.hpp"
 #include "PaletteExamples.hpp"
 
-#if defined(ARDUINO_M5Stack_ATOM)
-#define RXD 32
-#define TXD 26
-#elif defined(ARDUINO_M5Stack_Core_ESP32)
-// port A
-#define RXD 22  // SCL
-#define TXD 21  // SDA
-#elif defined(ARDUINO_M5STACK_Core2)
-#define RXD 33  // SCL
-#define TXD 32  // SDA
-#elif defined(ARDUINO_XIAO_ESP32C3)
-#define RXD 7
-#define TXD 6
-#elif defined(STACKCHAN_BODY)
+// Only the CoreS3 is supported.
+#if defined(STACKCHAN_BODY)
 #define RXD 7
 #define TXD 6
 #elif defined(ARDUINO_M5STACK_CORES3)
