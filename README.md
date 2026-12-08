@@ -124,8 +124,8 @@ pio device monitor                                    # 115200 baud
 | `m5stack-cores3-stackchan-body` | CoreS3 on the StackChan body (default), built with the stock `espressif32` platform. Built by `platformio-ci.yml`. |
 | `m5stack-cores3-stackchan-body-pioarduino` | the same as above, built with [pioarduino](https://github.com/pioarduino/platform-espressif32) (Arduino-ESP32 3.x / ESP-IDF 5.x). Built by `pioarduino-ci.yml`. |
 | `m5stack-cores3` | M5Stack CoreS3 |
-| `m5stack-core2` | M5Stack Core2 |
-| `m5stack-core1` | M5Stack Core (Basic / Gray) |
+
+Only the CoreS3 is supported. M5Stack Core and Core2 are not (the former envs `m5stack-core1` and `m5stack-core2` were removed).
 
 Notes on dependencies:
 
