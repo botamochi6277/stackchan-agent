@@ -65,7 +65,7 @@ Replaces the left/right flicks of today (`changeExpression`). It lists the expre
 
 - Tap a button: set the expression through `setExpression()` (so the voice of `ExpressionVoice` still plays). The selected one is highlighted.
 - `kBlush` is a decoration and is a toggle, not a choice (it is not cleared by emotional expressions).
-- "auto" hands control back to the behavior controller. While a manual expression is held, the behavior controller must not overwrite it; the hold ends on "auto" or after a timeout (decided in phase 2, see Q7).
+- "auto" hands control back to the behavior controller. While a manual expression is held, the behavior controller must not overwrite it; the hold ends on "auto" or after a timeout (see "Manual expression hold" in section 8).
 - Going back to the face keeps the chosen expression, so this screen is also the way to "pose" the robot.
 
 ### 3.3 About screen (temporary)
@@ -86,7 +86,7 @@ A placeholder for the left slot. It only shows the firmware version and what the
 ```
 
 - Read-only; no state, no NVS.
-- The version comes from build flags without `extra_scripts` (the user wants to avoid them): `AGENT_VERSION` is a plain string in `platformio.ini` (`-DAGENT_VERSION=\"0.1.0\"`) and is bumped by hand with the release tag. Build date / time are `__DATE__` / `__TIME__`. A git-describe string would need a script, so it is not used (this settles Q6).
+- The version comes from build flags without `extra_scripts` (the user wants to avoid them): `AGENT_VERSION` is a plain string in `platformio.ini` (`-DAGENT_VERSION=\"0.1.0\"`) and is bumped by hand with the release tag. Build date / time are `__DATE__` / `__TIME__`. A git-describe string would need a script, so it is not used (this settles "Version flag" in section 8).
 - Library versions are the pinned tags of `platformio.ini`, repeated as flags in the same file so that there is a single place to edit.
 - Platform and Arduino versions: `ESP.getSdkVersion()` and `ESP_ARDUINO_VERSION_*` macros.
 - The status dashboard (3.4) therefore does not need to show versions.
@@ -168,7 +168,7 @@ Gestures on the face today (`M5_update` in `main.cpp`) and what happens to them:
 | BtnA / B / C (touch emulation) | button actions | unchanged |
 | click on the head area | `kTouched` event | unchanged |
 
-Because the face no longer owns any flick, a swipe that starts **anywhere on the face** can be a navigation swipe. No edge band is needed, which also removes the bottom-band overlap with the touch-emulated buttons (old Q3).
+Because the face no longer owns any flick, a swipe that starts **anywhere on the face** can be a navigation swipe. No edge band is needed, which also removes the bottom-band overlap with the touch-emulated buttons (see "Bottom band" in section 8).
 
 | gesture on the face | result |
 | --- | --- |
@@ -187,7 +187,7 @@ Notes:
 - Inside a scrolling panel (Settings, Status) a vertical drag scrolls; to avoid fighting with "swipe back", leaving is done from the title bar (swipe from the bar) or with the close handle.
 - A panel follows the finger during the drag and snaps open or closed on release. If the frame rate suffers, fall back to a plain transition without following.
 - Screen timeout: a screen other than the face returns to the face after **60 s** without touch (default). It is a setting (`ui_timeout`, choice 15 / 30 / 60 / 120 s / never, default 60 s). Setting changes are already saved.
-- If the old face-type flick should be kept on the face, the edge-band rule is needed again (a swipe starting in a 28 px top / bottom band opens a panel, other flicks keep their old meaning); see Q8.
+- If the old face-type flick should be kept on the face, the edge-band rule is needed again (a swipe starting in a 28 px top / bottom band opens a panel, other flicks keep their old meaning). The flick was removed in the end (see "Face-type flick" in section 8).
 
 ## 5. Architecture
 
@@ -247,8 +247,8 @@ Each phase is one PR and must build for `m5stack-cores3-stackchan-body` and pass
 | phase | content | acceptance |
 | --- | --- | --- |
 | 1 | `UiGesture.hpp`, `UiState.hpp` + host tests (`test/test_ui_gesture.cpp`, `test_ui_state.cpp`). Wire the recognizer into `M5_update`, log the gestures only (the old flick handling stays for now). | Swipes in four directions appear in the serial log; the old flicks still work; host tests pass. |
-| 2 | `UiManager`, `Screen`, `ExpressionScreen`: swipe left opens Expression, swipe right (or the close handle) returns; face paused while a screen is open; 60 s screen timeout (fixed value for now). Remove the expression flick from `M5_update` and add the manual-expression hold. Until Settings exists (phase 3), swipe up / down on the face still changes the face as a stopgap; the manual hold is a fixed 60 s (Q7 stays open). **This is the first release scope (Q2).** | Expression is chosen on its screen and kept on the face; the flick no longer changes it; the screen returns to the face after 60 s without touch; the face resumes with no flicker; no leak after 100 open/close cycles (free heap logged). |
-| 3 (built) | `Settings`, `SettingsStore`, `SettingsScreen` with **volume, brightness and face type** (Q4). Move `face` into the same store; the face-type flick is removed. `ui_timeout` becomes a setting here. Swipe up opens Settings. | Values survive a power cycle; stored data of the previous firmware (only `face`) still loads. |
+| 2 | `UiManager`, `Screen`, `ExpressionScreen`: swipe left opens Expression, swipe right (or the close handle) returns; face paused while a screen is open; 60 s screen timeout (fixed value for now). Remove the expression flick from `M5_update` and add the manual-expression hold. Until Settings exists (phase 3), swipe up / down on the face still changes the face as a stopgap; the manual hold is a fixed 60 s ("Manual expression hold" in section 8 stays open). **This is the first release scope.** | Expression is chosen on its screen and kept on the face; the flick no longer changes it; the screen returns to the face after 60 s without touch; the face resumes with no flicker; no leak after 100 open/close cycles (free heap logged). |
+| 3 (built) | `Settings`, `SettingsStore`, `SettingsScreen` with **volume, brightness and face type**. Move `face` into the same store; the face-type flick is removed. `ui_timeout` becomes a setting here. Swipe up opens Settings. | Values survive a power cycle; stored data of the previous firmware (only `face`) still loads. |
 | 3b (built) | `AboutScreen` (build flags `AGENT_VERSION` etc. in `platformio.ini`) and `StatusScreen` (real battery / uptime / heap); swipe right opens About, swipe down opens Status. | About shows the version; Status opens and closes; both return after the screen timeout. |
 | 4 | More settings (voice character, voice on/off, servo on/off, sleep timeout) with `apply()` into `ExpressionVoice`, animation, `Behavior`. | Each setting takes effect immediately and after a reboot. |
 | 5 | Polish: drag-following transition, idle timeout, scroll inertia, Behavior integration. | Panels feel smooth (>= 20 fps while dragging); the robot does not sleep inside a panel. |
@@ -260,19 +260,24 @@ Each phase is one PR and must build for `m5stack-cores3-stackchan-body` and pass
 - **On the device (manual checklist, in each PR description)**: edge swipe from all four screen sides; a flick that starts 20 px from the edge; fast and slow swipes; opening a panel during a voice; during a loud sound; at low battery; power cycle after each setting; touch screen after the 60 s screen timeout.
 - Memory: log free heap and PSRAM on every open/close.
 
-## 8. Open questions
+## 8. Open questions and decisions
 
-Q1 to Q6 are decided (struck through, kept for the record); Q7 to Q9 are open:
+Each item has a name; the references in the other sections use that name.
 
-1. ~~Layout~~: decided, the cross (Expression right, About left, Status above, Settings below).
-2. ~~First scope~~: decided, **Expression only** (with the gesture / `UiManager` infrastructure). About, Status and Settings follow in later PRs.
-3. ~~Bottom band~~: decided, check on the device in phase 1 (log only); handle a collision there (for example disable BtnA/B/C while the face is shown).
-4. ~~Setting list~~: decided, the first settings are **volume, brightness and face type**; the others in 3.5 follow later.
-5. ~~Language~~: decided, **English labels only** (keep the strings in one place so a translation can be added later).
-6. ~~Version flag~~: settled, a hand-edited `AGENT_VERSION` flag in `platformio.ini` plus `__DATE__` / `__TIME__` (no `extra_scripts`).
-7. **Manual expression hold**: how long does a manually chosen expression stay before the behavior controller takes over again: until "auto", a fixed timeout (for example 60 s), or until the next behavior event?
-8. **Face-type flick**: moved to Settings in this draft. Keep the up/down flick on the face too (then the edge-band rule applies)?
-9. **About screen later**: it is temporary; what should the left slot become (for example logs, servo calibration, Wi-Fi)?
+Decided:
+
+- ~~Layout~~: the cross (Expression right, About left, Status above, Settings below).
+- ~~First scope~~: **Expression only** (with the gesture / `UiManager` infrastructure). About, Status and Settings followed in later phases.
+- ~~Bottom band~~: checked on the device in phase 1 (log only); no collision with the touch-emulated BtnA/B/C was found.
+- ~~Setting list~~: the first settings are **volume, brightness and face type**; the others in 3.5 follow later.
+- ~~Language~~: **English labels only** (keep the strings in one place so a translation can be added later).
+- ~~Version flag~~: a hand-edited `AGENT_VERSION` flag in `platformio.ini` plus `__DATE__` / `__TIME__` (no `extra_scripts`).
+- ~~Face-type flick~~: moved to Settings and the up / down flick on the face is removed (BtnA still switches the face).
+
+Open:
+
+- **Manual expression hold**: how long does a manually chosen expression stay before the behavior controller takes over again? It is a fixed 60 s now; alternatives are "until the user presses auto" or "until the next behavior event".
+- **About screen later**: it is temporary; what should the left slot become (for example logs, servo calibration, Wi-Fi)?
 
 ## 9. References
 
