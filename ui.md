@@ -236,7 +236,7 @@ New files in `include/` (header style of the existing code), `src/` stays thin:
 
 - **Behavior**: opening a panel is an interaction; send `kTouched` once so the robot does not fall asleep while the user is in the menu, and do not play idle motions or voices while a panel is open. Add an event `kUiOpened` / `kUiClosed` only if the plain `kTouched` is not enough.
 - **Microphone / speaker share the I2S port**: a volume slider that previews the sound plays a voice, which stops the microphone for a moment (as `ExpressionVoice` already does). Preview on release only.
-- **Servo motion**: while a panel is open, the head does not move (settings use the screen, the robot should look at it), unless the setting says otherwise.
+- **Servo motion**: while a screen is open, and for **10 s after the last touch of the screen** (also on the face), no animation is played, so the head does not move while the user operates the robot. Behavior motion requests in that time are dropped, not delayed. Touching the head sensor does not count.
 - **Low battery / loud sound events** keep working in the background; a `kBatteryLow` while a panel is open closes it so the warning face is visible.
 - **Serial log**: log the state transitions with `M5_LOGI` (see the serial notes in `CLAUDE.md`).
 

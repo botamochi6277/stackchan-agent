@@ -99,6 +99,16 @@ const unsigned long kManualExpressionHoldMs = 60000;
 unsigned long manual_expression_until_ms = 0;
 stackchan::ui::GestureRecognizer gesture_recognizer;
 stackchan::ui::UiManager ui_manager;
+// No animation is played for this long after the last touch on the screen, so
+// the head does not move while the user is operating it.
+const unsigned long kAnimationQuietMs = 10000;
+unsigned long last_screen_touch_ms = 0;
+bool screen_touched_once = false;
+bool motionAllowed() {
+  if (!ui_manager.isFaceVisible()) return false;
+  return !screen_touched_once ||
+         millis() - last_screen_touch_ms >= kAnimationQuietMs;
+}
 ColorPalette* color_palettes[NUM_FACES];
 
 void registerFaces();
@@ -256,13 +266,17 @@ void setup() {
              if (M5.BtnB.wasPressed()) {
                changeExpression(1);
              }
-             if (M5.BtnC.wasPressed() && ui_manager.isFaceVisible()) {
+             if (M5.BtnC.wasPressed() && motionAllowed()) {
                anim_controller.play(anim_clip_id);
                anim_clip_id = (anim_clip_id + 1) % 7;
              }
 
              if (M5.Touch.isEnabled()) {
                auto t = M5.Touch.getDetail();
+               if (t.isPressed()) {
+                 last_screen_touch_ms = millis();
+                 screen_touched_once = true;
+               }
                auto g = gesture_recognizer.update(t.isPressed(), t.x, t.y,
                                                   millis());
                bool used = false;
@@ -405,8 +419,9 @@ void setup() {
   Tasks
       .add("Animation_Update",
            [] {
-             // the head stays still while a screen is open (ui.md 5.4)
-             anim_controller.paused = !ui_manager.isFaceVisible();
+             // the head stays still while a screen is open and for 10 s after
+             // the last touch (ui.md 5.4)
+             anim_controller.paused = !motionAllowed();
              anim_controller.update();
              //  stackchan_srv.servoPoll(anim_controller);
            })
@@ -464,7 +479,7 @@ void applyBehaviorAction(const stackchan::behavior::Action& action) {
   }
 
   if (action.motion != stackchan::behavior::Motion::kNone &&
-      ui_manager.isFaceVisible()) {
+      motionAllowed()) {
     anim_controller.play(static_cast<unsigned short>(action.motion));
   }
 }
