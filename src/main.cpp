@@ -23,7 +23,12 @@
 #include "Behavior.hpp"
 #include "ExpressionVoice.hpp"
 #include "FaceSettingsStore.hpp"
+#include "SettingsStore.hpp"
 #include "SoundMonitor.hpp"
+#include "StatusSnapshot.hpp"
+#include "UiGesture.hpp"
+#include "UiManager.hpp"
+#include "UiState.hpp"
 #include "BLEStackchanService.hpp"
 #include "PaletteExamples.hpp"
 
@@ -89,6 +94,36 @@ Face* faces[NUM_FACES];
 uint8_t face_idx = 0;
 const uint8_t kDefaultFaceIdx = 2;  // used when no face is saved
 stackchan::settings::FaceSettingsStore face_settings;
+stackchan::settings::SettingsStore ui_settings_store;
+
+// Swipe-navigated screens (ui.md). A manually chosen expression is held for
+// this long before the behavior controller may change it again.
+#ifndef AGENT_VERSION
+#define AGENT_VERSION "unknown"
+#endif
+#ifndef DISPLAY_LIB_VERSION
+#define DISPLAY_LIB_VERSION "?"
+#endif
+#ifndef VOICE_LIB_VERSION
+#define VOICE_LIB_VERSION "?"
+#endif
+#ifndef PINNED_M5UNIFIED_VERSION
+#define PINNED_M5UNIFIED_VERSION "?"
+#endif
+const unsigned long kManualExpressionHoldMs = 60000;
+unsigned long manual_expression_until_ms = 0;
+stackchan::ui::GestureRecognizer gesture_recognizer;
+stackchan::ui::UiManager ui_manager;
+// No animation is played for this long after the last touch on the screen, so
+// the head does not move while the user is operating it.
+const unsigned long kAnimationQuietMs = 10000;
+unsigned long last_screen_touch_ms = 0;
+bool screen_touched_once = false;
+bool motionAllowed() {
+  if (!ui_manager.isFaceVisible()) return false;
+  return !screen_touched_once ||
+         millis() - last_screen_touch_ms >= kAnimationQuietMs;
+}
 ColorPalette* color_palettes[NUM_FACES];
 
 void registerFaces();
@@ -96,6 +131,8 @@ void changeFace(int8_t delta);
 void changeExpression(int8_t delta);
 void assignMiaPalette(ColorPalette* palette);
 void applyBehaviorAction(const stackchan::behavior::Action& action);
+void initUi();
+void fillStatus(stackchan::ui::StatusSnapshot& st);
 void setExpression(stackchan::display::Expression expression);
 void logTransition(stackchan::behavior::State from,
                    stackchan::behavior::State to, const char* cause);
@@ -105,6 +142,10 @@ void setup() {
   // started automatically, and the ESP-IDF log goes to UART0, which is not
   // connected to the USB port. Start Serial and send the log to it.
   Serial.begin(115200);
+  // Never wait for the host to read the log. With the USB cable plugged in but
+  // no monitor open, a full TX buffer blocks every write for up to 2 s (20 x
+  // 100 ms), which stalls the whole cooperative loop (face, touch, servos).
+  Serial.setTxTimeoutMs(0);
   Serial.setDebugOutput(true);
   esp_log_level_set("*", ESP_LOG_INFO);  // the default level of the prebuilt libraries is ERROR
   esp_log_set_vprintf([](const char* format, va_list args) -> int {
@@ -134,7 +175,10 @@ void setup() {
 
   // M5.Log.setLogLevel(m5::log_target_serial, ESP_LOG_VERBOSE);
 
-  M5.Lcd.setBrightness(150);
+  // volume, brightness and screen timeout saved by the Settings screen
+  ui_manager.settings = ui_settings_store.load();
+  M5.Lcd.setBrightness(ui_manager.settings.brightness);
+  expression_voice.volume = ui_manager.settings.volume;
   M5.Lcd.clear();
 
   M5.Display.drawString("Smart", 10, 10, &fonts::Font4);
@@ -245,34 +289,27 @@ void setup() {
              if (M5.BtnB.wasPressed()) {
                changeExpression(1);
              }
-             if (M5.BtnC.wasPressed()) {
+             if (M5.BtnC.wasPressed() && motionAllowed()) {
                anim_controller.play(anim_clip_id);
                anim_clip_id = (anim_clip_id + 1) % 7;
              }
 
              if (M5.Touch.isEnabled()) {
                auto t = M5.Touch.getDetail();
-               if (t.wasFlicked()) {
-                 auto dx = t.distanceX();
-                 auto dy = t.distanceY();
-                 // Flick right/left
-                 if (abs(dx) > 50 && abs(dx) > abs(dy)) {
-                   if (dx > 0) {
-                     changeExpression(1);
-                   } else {
-                     changeExpression(-1);
-                   }
-                   last_facial_expression_changed_time = millis();
-                 }
-
-                 // Flick up/down
-                 if (abs(dy) > 50 && abs(dy) > abs(dx)) {
-                   if (dy > 0) {
-                     changeFace(-1);
-                   } else {
-                     changeFace(1);  // change to next face on flick up
-                   }
-                 }
+               if (t.isPressed()) {
+                 last_screen_touch_ms = millis();
+                 screen_touched_once = true;
+               }
+               auto g = gesture_recognizer.update(t.isPressed(), t.x, t.y,
+                                                  millis());
+               if (g != stackchan::ui::Gesture::kNone) {
+                 M5_LOGI("gesture: %s (start %d,%d)",
+                         stackchan::ui::gestureName(g),
+                         gesture_recognizer.startX(),
+                         gesture_recognizer.startY());
+                 ui_manager.onGesture(g, gesture_recognizer.startX(),
+                                             gesture_recognizer.startY(),
+                                             millis());
                }
              }
 
@@ -310,10 +347,20 @@ void setup() {
              //  stackchan_srv.facialColorPoll(display, color_palettes,
              //                                color_palettes_size);
              //  stackchan_srv.mouseOpenPoll(display);
-             display.update();
+             if (ui_manager.isFaceVisible()) {
+               display.update();
+             }
              //  M5_LOGI("Face updated");
            })
       ->startFps(30);
+
+  initUi();
+  Tasks
+      .add("Ui_Update",
+           [] {
+             ui_manager.update(millis(), gesture_recognizer.isActive());
+           })
+      ->startFps(20);
 
   // the behavior controller decides expressions, speech and motions
   behavior.on_transition = logTransition;
@@ -385,6 +432,9 @@ void setup() {
   Tasks
       .add("Animation_Update",
            [] {
+             // the head stays still while a screen is open and for 10 s after
+             // the last touch (ui.md 5.4)
+             anim_controller.paused = !motionAllowed();
              anim_controller.update();
              //  stackchan_srv.servoPoll(anim_controller);
            })
@@ -407,7 +457,9 @@ void applyBehaviorAction(const stackchan::behavior::Action& action) {
   using stackchan::behavior::Mood;
   using stackchan::display::Expression;
 
-  if (action.set_mood) {
+  // a manually chosen expression is kept for a while
+  bool held = millis() < manual_expression_until_ms;
+  if (action.set_mood && !held) {
     Expression e = Expression::kNeutral;
     switch (action.mood) {
       case Mood::kNeutral:
@@ -439,7 +491,8 @@ void applyBehaviorAction(const stackchan::behavior::Action& action) {
     display.getSpeechBalloon().setText(action.speech);
   }
 
-  if (action.motion != stackchan::behavior::Motion::kNone) {
+  if (action.motion != stackchan::behavior::Motion::kNone &&
+      motionAllowed()) {
     anim_controller.play(static_cast<unsigned short>(action.motion));
   }
 }
@@ -513,4 +566,84 @@ void assignMiaPalette(ColorPalette* palette) {
                M5.Lcd.color24to16(0x8B0035));  // #8B0035
   palette->set(DrawingLocation::kCheek1,
                M5.Lcd.color24to16(0xd77398));  // cheek #d77398
+}
+
+// Values for the Status screen.
+void fillStatus(stackchan::ui::StatusSnapshot& st) {
+  using stackchan::display::Expression;
+  st.battery_percent = M5.Power.getBatteryLevel();
+  st.charging = M5.Power.isCharging() == m5::Power_Class::is_charging;
+  st.battery_mv = M5.Power.getBatteryVoltage();
+  st.behavior_state = stackchan::behavior::stateName(behavior.state());
+  // the expression with the largest weight
+  static const struct { Expression e; const char* name; } names[] = {
+      {Expression::kNeutral, "neutral"}, {Expression::kSmile, "smile"},
+      {Expression::kGrin, "grin"},       {Expression::kRelax, "relax"},
+      {Expression::kAngry, "angry"},     {Expression::kSad, "sad"},
+      {Expression::kDoubt, "doubt"},     {Expression::kSleepy, "sleepy"},
+      {Expression::kSurprised, "surprised"}, {Expression::kUpset, "upset"}};
+  unsigned char best = 0;
+  st.expression = "neutral";
+  for (auto& n : names) {
+    unsigned char w = display.getExpressionWeight().get(n.e);
+    if (w > best) {
+      best = w;
+      st.expression = n.name;
+    }
+  }
+  st.noise_floor = sound_monitor.noiseFloor();
+  st.uptime_s = millis() / 1000;
+  st.free_heap = ESP.getFreeHeap();
+  st.free_psram = ESP.getFreePsram();
+}
+
+// Actions of the Expression screen.
+void initUi() {
+  using stackchan::display::Expression;
+  stackchan::ui::ExpressionActions actions;
+  actions.select = [](Expression e) {
+    manual_expression_until_ms = millis() + kManualExpressionHoldMs;
+    setExpression(e);
+  };
+  actions.toggleBlush = [] {
+    auto& w = display.getExpressionWeight();
+    w.set(Expression::kBlush, w.get(Expression::kBlush) > 128 ? 0 : 255);
+  };
+  actions.blushOn = [] {
+    return display.getExpressionWeight().get(Expression::kBlush) > 128;
+  };
+  actions.autoMode = [] { manual_expression_until_ms = 0; };
+  stackchan::ui::SettingsActions settings_actions;
+  settings_actions.faceIndex = [] { return face_idx; };
+  settings_actions.face_count = NUM_FACES;
+  settings_actions.changeFace = [](int8_t delta) { changeFace(delta); };
+  settings_actions.apply = [](const stackchan::settings::UiSettings& s) {
+    M5.Lcd.setBrightness(s.brightness);
+    expression_voice.volume = s.volume;
+  };
+  settings_actions.save = [](const stackchan::settings::UiSettings& s) {
+    ui_settings_store.save(s);
+  };
+  stackchan::ui::StatusActions status_actions;
+  status_actions.fill = fillStatus;
+
+  // About screen: the text is built once
+  static char about_firmware[48], about_built[48], about_arduino[48],
+      about_idf[48], about_libs[48], about_m5[48];
+  static const char* about_lines[] = {about_firmware, about_built,
+                                      "Board  M5Stack CoreS3", about_arduino,
+                                      about_idf,      about_libs,
+                                      about_m5};
+  snprintf(about_firmware, sizeof(about_firmware), "Firmware  stackchan-agent %s",
+           AGENT_VERSION);
+  snprintf(about_built, sizeof(about_built), "Built  %s %s", __DATE__, __TIME__);
+  snprintf(about_arduino, sizeof(about_arduino), "Arduino-ESP32  %d.%d.%d",
+           ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR,
+           ESP_ARDUINO_VERSION_PATCH);
+  snprintf(about_idf, sizeof(about_idf), "ESP-IDF  %s", ESP.getSdkVersion());
+  snprintf(about_libs, sizeof(about_libs), "display %s / voice %s",
+           DISPLAY_LIB_VERSION, VOICE_LIB_VERSION);
+  snprintf(about_m5, sizeof(about_m5), "M5Unified %s", PINNED_M5UNIFIED_VERSION);
+  ui_manager.setAbout(about_lines, sizeof(about_lines) / sizeof(about_lines[0]));
+  ui_manager.begin(actions, settings_actions, status_actions);
 }

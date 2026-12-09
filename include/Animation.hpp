@@ -260,6 +260,9 @@ class AnimationController {
  public:
   // STSServoDriver servo_driver;
   JointServoMap joint_servo_map;
+  // true: the clock runs but no command is sent to the servos (a clip that
+  // is playing is skipped, not resumed later)
+  bool paused = false;
 
   AnimationController(unsigned short fps);
   ~AnimationController();
@@ -286,6 +289,9 @@ void AnimationController::play(unsigned short clip_id) {
 
 void AnimationController::update() {
   step_ += 1;  // start from 1
+  if (paused) {
+    return;
+  }
   int16_t pos;
   int16_t speed;
   for (unsigned short clip_id = 0; clip_id < MAX_ANIM_CLIP_NUM; clip_id++) {
