@@ -1,0 +1,185 @@
+#pragma once
+// Swipe-navigated screens (see ui.md). Phase 2: the face and the Expression
+// screen. The face is drawn by stackchan-display; UiManager only decides when
+// the face is visible and draws the other screens.
+#include <M5Unified.h>
+
+#include <Expression.h>
+
+#include "UiGesture.hpp"
+#include "UiState.hpp"
+
+namespace stackchan::ui {
+
+// What the Expression screen can do to the rest of the firmware.
+struct ExpressionActions {
+  void (*select)(stackchan::display::Expression) = nullptr;
+  void (*toggleBlush)() = nullptr;
+  bool (*blushOn)() = nullptr;
+  void (*autoMode)() = nullptr;  // hand the expression back to the behavior
+};
+
+class UiManager {
+ public:
+  uint32_t screen_timeout_ms = 60000;  // back to the face after no touch
+
+  void begin(const ExpressionActions& actions) { actions_ = actions; }
+
+  UiState state() const { return state_; }
+  bool isFaceVisible() const { return state_ == UiState::kFace; }
+
+  // Call for every gesture (and its start position for a tap).
+  // Returns true if the UI used the gesture; false if the caller may handle it.
+  bool onGesture(Gesture g, int16_t x, int16_t y, uint32_t now_ms) {
+    last_touch_ms_ = now_ms;
+    if (g == Gesture::kTap) {
+      if (state_ == UiState::kExpression) {
+        onExpressionTap(x, y);
+        return true;
+      }
+      return false;
+    }
+    UiState next = nextState(state_, g);
+    if (next == state_) {
+      return state_ != UiState::kFace;  // inside a screen the swipe is ours
+    }
+    if (!isImplemented(next)) {
+      return false;  // not built yet (About, Status, Settings)
+    }
+    moveTo(next);
+    return true;
+  }
+
+  // Call regularly (about 20 Hz). Draws the active screen when it changed and
+  // closes it after the screen timeout.
+  void update(uint32_t now_ms, bool touching) {
+    if (state_ == UiState::kFace) return;
+    if (touching) last_touch_ms_ = now_ms;
+    if (now_ms - last_touch_ms_ >= screen_timeout_ms) {
+      moveTo(UiState::kFace);
+      return;
+    }
+    if (dirty_) {
+      draw();
+      dirty_ = false;
+    }
+  }
+
+  // Ask the active screen to be drawn again (the value shown has changed).
+  void invalidate() { dirty_ = true; }
+
+ private:
+  struct Cell {
+    const char* label;
+    stackchan::display::Expression expression;
+    bool is_blush;
+    bool is_auto;
+  };
+  using E = stackchan::display::Expression;
+  static constexpr int kCols = 4;
+  static constexpr int kRows = 3;
+  static constexpr int kTitleH = 36;
+  static constexpr int kCount = kCols * kRows;
+  static constexpr Cell kCells[kCount] = {
+      {"neutral", E::kNeutral, false, false},
+      {"smile", E::kSmile, false, false},
+      {"grin", E::kGrin, false, false},
+      {"relax", E::kRelax, false, false},
+      {"angry", E::kAngry, false, false},
+      {"sad", E::kSad, false, false},
+      {"doubt", E::kDoubt, false, false},
+      {"sleepy", E::kSleepy, false, false},
+      {"surprised", E::kSurprised, false, false},
+      {"upset", E::kUpset, false, false},
+      {"blush", E::kBlush, true, false},
+      {"auto", E::kNeutral, false, true},
+  };
+
+  static bool isImplemented(UiState s) {
+    return s == UiState::kFace || s == UiState::kExpression;
+  }
+
+  void moveTo(UiState next) {
+    M5_LOGI("ui: %s -> %s", stateName(state_), stateName(next));
+    state_ = next;
+    dirty_ = true;
+    if (next == UiState::kFace) {
+      canvas_.deleteSprite();  // give the memory back to the face
+    }
+  }
+
+  static int cellAt(int16_t x, int16_t y) {
+    if (y < kTitleH) return -1;
+    int col = x * kCols / 320;
+    int row = (y - kTitleH) * kRows / (240 - kTitleH);
+    if (col < 0 || col >= kCols || row < 0 || row >= kRows) return -1;
+    return row * kCols + col;
+  }
+
+  void onExpressionTap(int16_t x, int16_t y) {
+    if (y < kTitleH && x >= 320 - 60) {  // the close handle
+      moveTo(UiState::kFace);
+      return;
+    }
+    int i = cellAt(x, y);
+    if (i < 0) return;
+    const Cell& c = kCells[i];
+    if (c.is_auto) {
+      selected_ = -1;
+      if (actions_.autoMode) actions_.autoMode();
+    } else if (c.is_blush) {
+      if (actions_.toggleBlush) actions_.toggleBlush();
+    } else {
+      selected_ = i;
+      if (actions_.select) actions_.select(c.expression);
+    }
+    dirty_ = true;
+  }
+
+  void draw() {
+    if (canvas_.getBuffer() == nullptr) {
+      canvas_.setPsram(true);
+      canvas_.setColorDepth(16);
+      if (canvas_.createSprite(320, 240) == nullptr) {
+        M5_LOGE("ui: no memory for the screen");
+        moveTo(UiState::kFace);
+        return;
+      }
+    }
+    canvas_.fillScreen(TFT_BLACK);
+    canvas_.setTextDatum(textdatum_t::middle_left);
+    canvas_.setTextColor(TFT_WHITE, TFT_BLACK);
+    canvas_.drawString("Expression", 10, kTitleH / 2, &fonts::Font4);
+    canvas_.setTextDatum(textdatum_t::middle_right);
+    canvas_.drawString("close >", 312, kTitleH / 2, &fonts::Font2);
+    canvas_.drawFastHLine(0, kTitleH - 1, 320, TFT_DARKGREY);
+
+    const int cw = 320 / kCols;
+    const int ch = (240 - kTitleH) / kRows;
+    canvas_.setTextDatum(textdatum_t::middle_center);
+    for (int i = 0; i < kCount; ++i) {
+      int cx = (i % kCols) * cw;
+      int cy = kTitleH + (i / kCols) * ch;
+      const Cell& c = kCells[i];
+      bool on = c.is_blush ? (actions_.blushOn && actions_.blushOn())
+                           : (i == selected_);
+      if (c.is_auto) on = (selected_ < 0);
+      uint16_t fill = on ? TFT_DARKGREEN : 0x2104;  // dark grey
+      canvas_.fillRoundRect(cx + 3, cy + 3, cw - 6, ch - 6, 8, fill);
+      canvas_.drawRoundRect(cx + 3, cy + 3, cw - 6, ch - 6, 8,
+                            on ? TFT_GREEN : TFT_DARKGREY);
+      canvas_.setTextColor(TFT_WHITE, fill);
+      canvas_.drawString(c.label, cx + cw / 2, cy + ch / 2, &fonts::Font2);
+    }
+    canvas_.pushSprite(&M5.Display, 0, 0);
+  }
+
+  ExpressionActions actions_;
+  UiState state_ = UiState::kFace;
+  M5Canvas canvas_{&M5.Display};
+  bool dirty_ = false;
+  int selected_ = -1;  // -1 = auto (the behavior controller decides)
+  uint32_t last_touch_ms_ = 0;
+};
+
+}  // namespace stackchan::ui

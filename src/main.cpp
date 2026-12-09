@@ -25,6 +25,7 @@
 #include "FaceSettingsStore.hpp"
 #include "SoundMonitor.hpp"
 #include "UiGesture.hpp"
+#include "UiManager.hpp"
 #include "UiState.hpp"
 #include "BLEStackchanService.hpp"
 #include "PaletteExamples.hpp"
@@ -92,10 +93,12 @@ uint8_t face_idx = 0;
 const uint8_t kDefaultFaceIdx = 2;  // used when no face is saved
 stackchan::settings::FaceSettingsStore face_settings;
 
-// Phase 1 of ui.md: the gestures and the screen the UI would show are only
-// logged; the old flick handling below still does the work.
+// Swipe-navigated screens (ui.md). A manually chosen expression is held for
+// this long before the behavior controller may change it again.
+const unsigned long kManualExpressionHoldMs = 60000;
+unsigned long manual_expression_until_ms = 0;
 stackchan::ui::GestureRecognizer gesture_recognizer;
-stackchan::ui::UiState shadow_ui_state = stackchan::ui::UiState::kFace;
+stackchan::ui::UiManager ui_manager;
 ColorPalette* color_palettes[NUM_FACES];
 
 void registerFaces();
@@ -103,6 +106,7 @@ void changeFace(int8_t delta);
 void changeExpression(int8_t delta);
 void assignMiaPalette(ColorPalette* palette);
 void applyBehaviorAction(const stackchan::behavior::Action& action);
+void initUi();
 void setExpression(stackchan::display::Expression expression);
 void logTransition(stackchan::behavior::State from,
                    stackchan::behavior::State to, const char* cause);
@@ -261,35 +265,22 @@ void setup() {
                auto t = M5.Touch.getDetail();
                auto g = gesture_recognizer.update(t.isPressed(), t.x, t.y,
                                                   millis());
+               bool used = false;
                if (g != stackchan::ui::Gesture::kNone) {
-                 auto next = stackchan::ui::nextState(shadow_ui_state, g);
-                 M5_LOGI("gesture: %s (start %d,%d) ui: %s -> %s",
+                 M5_LOGI("gesture: %s (start %d,%d)",
                          stackchan::ui::gestureName(g),
                          gesture_recognizer.startX(),
-                         gesture_recognizer.startY(),
-                         stackchan::ui::stateName(shadow_ui_state),
-                         stackchan::ui::stateName(next));
-                 shadow_ui_state = next;
-               }
-               if (t.wasFlicked()) {
-                 auto dx = t.distanceX();
-                 auto dy = t.distanceY();
-                 // Flick right/left
-                 if (abs(dx) > 50 && abs(dx) > abs(dy)) {
-                   if (dx > 0) {
-                     changeExpression(1);
-                   } else {
-                     changeExpression(-1);
-                   }
-                   last_facial_expression_changed_time = millis();
-                 }
-
-                 // Flick up/down
-                 if (abs(dy) > 50 && abs(dy) > abs(dx)) {
-                   if (dy > 0) {
+                         gesture_recognizer.startY());
+                 used = ui_manager.onGesture(g, gesture_recognizer.startX(),
+                                             gesture_recognizer.startY(),
+                                             millis());
+                 if (!used) {
+                   // Until the Settings screen exists, up / down on the face
+                   // still changes the face (ui.md phase 3 removes this).
+                   if (g == stackchan::ui::Gesture::kSwipeDown) {
                      changeFace(-1);
-                   } else {
-                     changeFace(1);  // change to next face on flick up
+                   } else if (g == stackchan::ui::Gesture::kSwipeUp) {
+                     changeFace(1);
                    }
                  }
                }
@@ -329,10 +320,20 @@ void setup() {
              //  stackchan_srv.facialColorPoll(display, color_palettes,
              //                                color_palettes_size);
              //  stackchan_srv.mouseOpenPoll(display);
-             display.update();
+             if (ui_manager.isFaceVisible()) {
+               display.update();
+             }
              //  M5_LOGI("Face updated");
            })
       ->startFps(30);
+
+  initUi();
+  Tasks
+      .add("Ui_Update",
+           [] {
+             ui_manager.update(millis(), gesture_recognizer.isActive());
+           })
+      ->startFps(20);
 
   // the behavior controller decides expressions, speech and motions
   behavior.on_transition = logTransition;
@@ -426,7 +427,9 @@ void applyBehaviorAction(const stackchan::behavior::Action& action) {
   using stackchan::behavior::Mood;
   using stackchan::display::Expression;
 
-  if (action.set_mood) {
+  // a manually chosen expression is kept for a while
+  bool held = millis() < manual_expression_until_ms;
+  if (action.set_mood && !held) {
     Expression e = Expression::kNeutral;
     switch (action.mood) {
       case Mood::kNeutral:
@@ -532,4 +535,23 @@ void assignMiaPalette(ColorPalette* palette) {
                M5.Lcd.color24to16(0x8B0035));  // #8B0035
   palette->set(DrawingLocation::kCheek1,
                M5.Lcd.color24to16(0xd77398));  // cheek #d77398
+}
+
+// Actions of the Expression screen.
+void initUi() {
+  using stackchan::display::Expression;
+  stackchan::ui::ExpressionActions actions;
+  actions.select = [](Expression e) {
+    manual_expression_until_ms = millis() + kManualExpressionHoldMs;
+    setExpression(e);
+  };
+  actions.toggleBlush = [] {
+    auto& w = display.getExpressionWeight();
+    w.set(Expression::kBlush, w.get(Expression::kBlush) > 128 ? 0 : 255);
+  };
+  actions.blushOn = [] {
+    return display.getExpressionWeight().get(Expression::kBlush) > 128;
+  };
+  actions.autoMode = [] { manual_expression_until_ms = 0; };
+  ui_manager.begin(actions);
 }
