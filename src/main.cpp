@@ -256,7 +256,7 @@ void setup() {
              if (M5.BtnB.wasPressed()) {
                changeExpression(1);
              }
-             if (M5.BtnC.wasPressed()) {
+             if (M5.BtnC.wasPressed() && ui_manager.isFaceVisible()) {
                anim_controller.play(anim_clip_id);
                anim_clip_id = (anim_clip_id + 1) % 7;
              }
@@ -405,6 +405,8 @@ void setup() {
   Tasks
       .add("Animation_Update",
            [] {
+             // the head stays still while a screen is open (ui.md 5.4)
+             anim_controller.paused = !ui_manager.isFaceVisible();
              anim_controller.update();
              //  stackchan_srv.servoPoll(anim_controller);
            })
@@ -461,7 +463,8 @@ void applyBehaviorAction(const stackchan::behavior::Action& action) {
     display.getSpeechBalloon().setText(action.speech);
   }
 
-  if (action.motion != stackchan::behavior::Motion::kNone) {
+  if (action.motion != stackchan::behavior::Motion::kNone &&
+      ui_manager.isFaceVisible()) {
     anim_controller.play(static_cast<unsigned short>(action.motion));
   }
 }
