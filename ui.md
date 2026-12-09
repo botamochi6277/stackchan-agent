@@ -290,3 +290,4 @@ Q1 to Q6 are decided (struck through, kept for the record); Q7 to Q9 are open:
 - The volume has no sound preview yet (it would stop the microphone, see 5.4); it takes effect with the next voice.
 - Face type: a tap switches to the next face (the face is not visible behind the screen; the number shows which one). The up / down flick on the face is gone.
 - Not yet: swipe down (Status) and swipe right (About) do nothing.
+- Checked on the device: saving, brightness and the up / down swipes work. Deferred: the "-" / "+" icons are small (the tap area is larger than the icon); make the icons bigger later.
