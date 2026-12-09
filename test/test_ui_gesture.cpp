@@ -17,14 +17,27 @@ static int failures = 0;
     }                                                        \
   } while (0)
 
-// press at (x0,y0), move to (x1,y1), release after ms; returns the gesture
+// press at (x0,y0), move to (x1,y1), release after ms; returns the one gesture
+// of the touch (a swipe comes while the finger is down, a tap on the release)
 static Gesture touch(GestureRecognizer& r, int x0, int y0, int x1, int y1,
                      uint32_t ms) {
-  CHECK(r.update(true, x0, y0, 1000) == Gesture::kNone);
-  CHECK(r.update(true, (x0 + x1) / 2, (y0 + y1) / 2, 1000 + ms / 2) ==
-        Gesture::kNone);
-  CHECK(r.update(true, x1, y1, 1000 + ms) == Gesture::kNone);
-  return r.update(false, 0, 0, 1000 + ms + 10);
+  Gesture got = Gesture::kNone;
+  int count = 0;
+  for (int i = 0; i <= 4; ++i) {
+    Gesture g = r.update(true, x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4,
+                         1000 + ms * i / 4);
+    if (g != Gesture::kNone) {
+      got = g;
+      count++;
+    }
+  }
+  Gesture g = r.update(false, 0, 0, 1000 + ms + 10);
+  if (g != Gesture::kNone) {
+    got = g;
+    count++;
+  }
+  CHECK(count <= 1);  // never two gestures for one touch
+  return got;
 }
 
 int main() {
@@ -48,6 +61,18 @@ int main() {
   // tap, and a long press that is not a tap
   CHECK(touch(r, 100, 100, 104, 103, 150) == Gesture::kTap);
   CHECK(touch(r, 100, 100, 100, 100, 1500) == Gesture::kNone);
+
+  // a swipe is reported while the finger is still down, not on the release
+  {
+    GestureRecognizer q;
+    CHECK(q.update(true, 200, 100, 0) == Gesture::kNone);
+    CHECK(q.update(true, 170, 100, 10) == Gesture::kNone);
+    CHECK(q.update(true, 150, 100, 20) == Gesture::kSwipeLeft);
+    CHECK(q.update(true, 80, 100, 30) == Gesture::kNone);   // only once
+    CHECK(q.update(false, 0, 0, 40) == Gesture::kNone);     // nothing on release
+    CHECK(q.update(true, 100, 100, 50) == Gesture::kNone);  // a new touch
+    CHECK(q.update(false, 0, 0, 60) == Gesture::kTap);
+  }
 
   // no release without a press
   CHECK(r.update(false, 0, 0, 5000) == Gesture::kNone);

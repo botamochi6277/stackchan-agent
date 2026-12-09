@@ -105,6 +105,9 @@ class UiManager {
     dirty_ = true;
     if (next == UiState::kFace) {
       canvas_.deleteSprite();  // give the memory back to the face
+    } else {
+      draw();  // right now, not at the next Ui_Update
+      dirty_ = false;
     }
   }
 
@@ -133,7 +136,7 @@ class UiManager {
       selected_ = i;
       if (actions_.select) actions_.select(c.expression);
     }
-    dirty_ = true;
+    draw();
   }
 
   void draw() {

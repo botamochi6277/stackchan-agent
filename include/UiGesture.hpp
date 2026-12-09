@@ -38,7 +38,9 @@ class GestureRecognizer {
       : config_(config) {}
 
   // Call at every update with the current touch state.
-  // Returns a gesture once, on the release of the finger; kNone otherwise.
+  // A swipe is returned as soon as the finger has moved far enough, while it
+  // is still down, so the screen reacts without waiting for the release. A tap
+  // is returned on the release. Each touch gives at most one gesture.
   Gesture update(bool down, int16_t x, int16_t y, uint32_t now_ms) {
     if (down) {
       if (!active_) {
@@ -46,15 +48,19 @@ class GestureRecognizer {
         start_x_ = x;
         start_y_ = y;
         start_ms_ = now_ms;
+        fired_ = false;
       }
       last_x_ = x;
       last_y_ = y;
-      return Gesture::kNone;
+      if (fired_) return Gesture::kNone;
+      Gesture g = swipeOf(x - start_x_, y - start_y_);
+      if (g != Gesture::kNone) fired_ = true;
+      return g;
     }
     if (!active_) return Gesture::kNone;
-    active_ = false;  // released: classify with the last position seen
-    return classify(last_x_ - start_x_, last_y_ - start_y_,
-                    now_ms - start_ms_);
+    active_ = false;  // released
+    if (fired_) return Gesture::kNone;  // the swipe was already reported
+    return tapOf(last_x_ - start_x_, last_y_ - start_y_, now_ms - start_ms_);
   }
 
   // Forget a touch in progress (for example when a screen changes).
@@ -68,13 +74,19 @@ class GestureRecognizer {
   int16_t deltaY() const { return active_ ? last_y_ - start_y_ : 0; }
 
  private:
-  Gesture classify(int dx, int dy, uint32_t duration_ms) const {
+  Gesture swipeOf(int dx, int dy) const {
     int adx = abs(dx);
     int ady = abs(dy);
-    if (adx >= config_.swipe_min_px || ady >= config_.swipe_min_px) {
-      if (adx >= ady) return dx < 0 ? Gesture::kSwipeLeft : Gesture::kSwipeRight;
-      return dy < 0 ? Gesture::kSwipeUp : Gesture::kSwipeDown;
+    if (adx < config_.swipe_min_px && ady < config_.swipe_min_px) {
+      return Gesture::kNone;
     }
+    if (adx >= ady) return dx < 0 ? Gesture::kSwipeLeft : Gesture::kSwipeRight;
+    return dy < 0 ? Gesture::kSwipeUp : Gesture::kSwipeDown;
+  }
+
+  Gesture tapOf(int dx, int dy, uint32_t duration_ms) const {
+    int adx = abs(dx);
+    int ady = abs(dy);
     if (adx <= config_.tap_max_move_px && ady <= config_.tap_max_move_px &&
         duration_ms <= config_.tap_max_ms) {
       return Gesture::kTap;
@@ -84,6 +96,7 @@ class GestureRecognizer {
 
   GestureConfig config_;
   bool active_ = false;
+  bool fired_ = false;  // a swipe was reported for the current touch
   int16_t start_x_ = 0, start_y_ = 0, last_x_ = 0, last_y_ = 0;
   uint32_t start_ms_ = 0;
 };
