@@ -25,6 +25,7 @@
 #include "FaceSettingsStore.hpp"
 #include "SettingsStore.hpp"
 #include "SoundMonitor.hpp"
+#include "StatusSnapshot.hpp"
 #include "UiGesture.hpp"
 #include "UiManager.hpp"
 #include "UiState.hpp"
@@ -97,6 +98,18 @@ stackchan::settings::SettingsStore ui_settings_store;
 
 // Swipe-navigated screens (ui.md). A manually chosen expression is held for
 // this long before the behavior controller may change it again.
+#ifndef AGENT_VERSION
+#define AGENT_VERSION "unknown"
+#endif
+#ifndef DISPLAY_LIB_VERSION
+#define DISPLAY_LIB_VERSION "?"
+#endif
+#ifndef VOICE_LIB_VERSION
+#define VOICE_LIB_VERSION "?"
+#endif
+#ifndef PINNED_M5UNIFIED_VERSION
+#define PINNED_M5UNIFIED_VERSION "?"
+#endif
 const unsigned long kManualExpressionHoldMs = 60000;
 unsigned long manual_expression_until_ms = 0;
 stackchan::ui::GestureRecognizer gesture_recognizer;
@@ -119,6 +132,7 @@ void changeExpression(int8_t delta);
 void assignMiaPalette(ColorPalette* palette);
 void applyBehaviorAction(const stackchan::behavior::Action& action);
 void initUi();
+void fillStatus(stackchan::ui::StatusSnapshot& st);
 void setExpression(stackchan::display::Expression expression);
 void logTransition(stackchan::behavior::State from,
                    stackchan::behavior::State to, const char* cause);
@@ -554,6 +568,35 @@ void assignMiaPalette(ColorPalette* palette) {
                M5.Lcd.color24to16(0xd77398));  // cheek #d77398
 }
 
+// Values for the Status screen.
+void fillStatus(stackchan::ui::StatusSnapshot& st) {
+  using stackchan::display::Expression;
+  st.battery_percent = M5.Power.getBatteryLevel();
+  st.charging = M5.Power.isCharging() == m5::Power_Class::is_charging;
+  st.battery_mv = M5.Power.getBatteryVoltage();
+  st.behavior_state = stackchan::behavior::stateName(behavior.state());
+  // the expression with the largest weight
+  static const struct { Expression e; const char* name; } names[] = {
+      {Expression::kNeutral, "neutral"}, {Expression::kSmile, "smile"},
+      {Expression::kGrin, "grin"},       {Expression::kRelax, "relax"},
+      {Expression::kAngry, "angry"},     {Expression::kSad, "sad"},
+      {Expression::kDoubt, "doubt"},     {Expression::kSleepy, "sleepy"},
+      {Expression::kSurprised, "surprised"}, {Expression::kUpset, "upset"}};
+  unsigned char best = 0;
+  st.expression = "neutral";
+  for (auto& n : names) {
+    unsigned char w = display.getExpressionWeight().get(n.e);
+    if (w > best) {
+      best = w;
+      st.expression = n.name;
+    }
+  }
+  st.noise_floor = sound_monitor.noiseFloor();
+  st.uptime_s = millis() / 1000;
+  st.free_heap = ESP.getFreeHeap();
+  st.free_psram = ESP.getFreePsram();
+}
+
 // Actions of the Expression screen.
 void initUi() {
   using stackchan::display::Expression;
@@ -581,5 +624,26 @@ void initUi() {
   settings_actions.save = [](const stackchan::settings::UiSettings& s) {
     ui_settings_store.save(s);
   };
-  ui_manager.begin(actions, settings_actions);
+  stackchan::ui::StatusActions status_actions;
+  status_actions.fill = fillStatus;
+
+  // About screen: the text is built once
+  static char about_firmware[48], about_built[48], about_arduino[48],
+      about_idf[48], about_libs[48], about_m5[48];
+  static const char* about_lines[] = {about_firmware, about_built,
+                                      "Board  M5Stack CoreS3", about_arduino,
+                                      about_idf,      about_libs,
+                                      about_m5};
+  snprintf(about_firmware, sizeof(about_firmware), "Firmware  stackchan-agent %s",
+           AGENT_VERSION);
+  snprintf(about_built, sizeof(about_built), "Built  %s %s", __DATE__, __TIME__);
+  snprintf(about_arduino, sizeof(about_arduino), "Arduino-ESP32  %d.%d.%d",
+           ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR,
+           ESP_ARDUINO_VERSION_PATCH);
+  snprintf(about_idf, sizeof(about_idf), "ESP-IDF  %s", ESP.getSdkVersion());
+  snprintf(about_libs, sizeof(about_libs), "display %s / voice %s",
+           DISPLAY_LIB_VERSION, VOICE_LIB_VERSION);
+  snprintf(about_m5, sizeof(about_m5), "M5Unified %s", PINNED_M5UNIFIED_VERSION);
+  ui_manager.setAbout(about_lines, sizeof(about_lines) / sizeof(about_lines[0]));
+  ui_manager.begin(actions, settings_actions, status_actions);
 }

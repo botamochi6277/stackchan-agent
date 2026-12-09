@@ -7,6 +7,7 @@
 #include <Expression.h>
 
 #include "Settings.hpp"
+#include "StatusSnapshot.hpp"
 #include "UiGesture.hpp"
 #include "UiState.hpp"
 
@@ -29,6 +30,11 @@ struct SettingsActions {
   void (*save)(const stackchan::settings::UiSettings&) = nullptr;
 };
 
+// Fills the values of the Status screen.
+struct StatusActions {
+  void (*fill)(StatusSnapshot&) = nullptr;
+};
+
 class UiManager {
  public:
   // The values of the Settings screen. Set them before begin() (loaded from
@@ -36,9 +42,17 @@ class UiManager {
   stackchan::settings::UiSettings settings;
 
   void begin(const ExpressionActions& actions,
-             const SettingsActions& settings_actions) {
+             const SettingsActions& settings_actions,
+             const StatusActions& status_actions) {
     actions_ = actions;
     settings_actions_ = settings_actions;
+    status_actions_ = status_actions;
+  }
+
+  // Lines of the About screen (the pointers must stay valid).
+  void setAbout(const char* const* lines, size_t count) {
+    about_lines_ = lines;
+    about_count_ = count;
   }
 
   UiState state() const { return state_; }
@@ -55,6 +69,10 @@ class UiManager {
       }
       if (state_ == UiState::kSettings) {
         onSettingsTap(x, y);
+        return true;
+      }
+      if (state_ == UiState::kAbout || state_ == UiState::kStatus) {
+        if (y < kTitleH && x >= 320 - 60) moveTo(UiState::kFace);  // close
         return true;
       }
       return false;
@@ -84,6 +102,10 @@ class UiManager {
     if (timeout != 0 && now_ms - last_touch_ms_ >= timeout) {
       moveTo(UiState::kFace);
       return;
+    }
+    // the Status screen shows live values: redraw twice a second
+    if (state_ == UiState::kStatus && now_ms - last_status_ms_ >= 500) {
+      dirty_ = true;
     }
     if (dirty_) {
       draw();
@@ -122,8 +144,7 @@ class UiManager {
   };
 
   static bool isImplemented(UiState s) {
-    return s == UiState::kFace || s == UiState::kExpression ||
-           s == UiState::kSettings;
+    return s != UiState::kDetail;
   }
 
   void moveTo(UiState next) {
@@ -178,10 +199,11 @@ class UiManager {
       }
     }
     canvas_.fillScreen(TFT_BLACK);
-    if (state_ == UiState::kSettings) {
-      drawSettings();
-    } else {
-      drawExpression();
+    switch (state_) {
+      case UiState::kSettings: drawSettings(); break;
+      case UiState::kAbout: drawAbout(); break;
+      case UiState::kStatus: drawStatus(); break;
+      default: drawExpression(); break;
     }
     canvas_.pushSprite(&M5.Display, 0, 0);
   }
@@ -193,6 +215,52 @@ class UiManager {
     canvas_.setTextDatum(textdatum_t::middle_right);
     canvas_.drawString(close_label, 312, kTitleH / 2, &fonts::Font2);
     canvas_.drawFastHLine(0, kTitleH - 1, 320, TFT_DARKGREY);
+  }
+
+  void drawAbout() {
+    drawTitle("About", "< close");
+    canvas_.setTextColor(TFT_WHITE, TFT_BLACK);
+    canvas_.setTextDatum(textdatum_t::middle_left);
+    for (size_t i = 0; i < about_count_; ++i) {
+      canvas_.drawString(about_lines_[i], 10, kTitleH + 16 + i * 26,
+                         &fonts::Font2);
+    }
+  }
+
+  void drawStatus() {
+    drawTitle("Status", "close ^");
+    StatusSnapshot st;
+    if (status_actions_.fill) status_actions_.fill(st);
+    last_status_ms_ = millis();
+    char value[32];
+    const int row_h = 25;
+    auto row = [&](int i, const char* label, const char* text) {
+      int y = kTitleH + 14 + i * row_h;
+      canvas_.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+      canvas_.setTextDatum(textdatum_t::middle_left);
+      canvas_.drawString(label, 10, y, &fonts::Font2);
+      canvas_.setTextColor(TFT_WHITE, TFT_BLACK);
+      canvas_.setTextDatum(textdatum_t::middle_right);
+      canvas_.drawString(text, 312, y, &fonts::Font2);
+    };
+    if (st.battery_percent >= 0) {
+      snprintf(value, sizeof(value), "%d %% %s %d.%02d V", st.battery_percent,
+               st.charging ? "charging" : "", st.battery_mv / 1000,
+               (st.battery_mv % 1000) / 10);
+    } else {
+      snprintf(value, sizeof(value), "unknown");
+    }
+    row(0, "Battery", value);
+    row(1, "Mood", st.expression);
+    row(2, "Behavior", st.behavior_state);
+    snprintf(value, sizeof(value), "%d", static_cast<int>(st.noise_floor));
+    row(3, "Noise floor", value);
+    formatUptime(st.uptime_s, value, sizeof(value));
+    row(4, "Uptime", value);
+    snprintf(value, sizeof(value), "%u kB", static_cast<unsigned>(st.free_heap / 1024));
+    row(5, "Free heap", value);
+    snprintf(value, sizeof(value), "%u kB", static_cast<unsigned>(st.free_psram / 1024));
+    row(6, "Free PSRAM", value);
   }
 
   void drawExpression() {
@@ -320,6 +388,10 @@ class UiManager {
 
   ExpressionActions actions_;
   SettingsActions settings_actions_;
+  StatusActions status_actions_;
+  const char* const* about_lines_ = nullptr;
+  size_t about_count_ = 0;
+  uint32_t last_status_ms_ = 0;
   bool settings_dirty_ = false;
   uint32_t settings_changed_ms_ = 0;
   UiState state_ = UiState::kFace;
