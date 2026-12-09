@@ -6,6 +6,7 @@
 
 #include <Expression.h>
 
+#include "Settings.hpp"
 #include "UiGesture.hpp"
 #include "UiState.hpp"
 
@@ -19,11 +20,26 @@ struct ExpressionActions {
   void (*autoMode)() = nullptr;  // hand the expression back to the behavior
 };
 
+// What the Settings screen can do to the rest of the firmware.
+struct SettingsActions {
+  uint8_t (*faceIndex)() = nullptr;
+  uint8_t face_count = 1;
+  void (*changeFace)(int8_t delta) = nullptr;
+  void (*apply)(const stackchan::settings::UiSettings&) = nullptr;
+  void (*save)(const stackchan::settings::UiSettings&) = nullptr;
+};
+
 class UiManager {
  public:
-  uint32_t screen_timeout_ms = 60000;  // back to the face after no touch
+  // The values of the Settings screen. Set them before begin() (loaded from
+  // the storage); UiManager calls actions.apply() when one changes.
+  stackchan::settings::UiSettings settings;
 
-  void begin(const ExpressionActions& actions) { actions_ = actions; }
+  void begin(const ExpressionActions& actions,
+             const SettingsActions& settings_actions) {
+    actions_ = actions;
+    settings_actions_ = settings_actions;
+  }
 
   UiState state() const { return state_; }
   bool isFaceVisible() const { return state_ == UiState::kFace; }
@@ -35,6 +51,10 @@ class UiManager {
     if (g == Gesture::kTap) {
       if (state_ == UiState::kExpression) {
         onExpressionTap(x, y);
+        return true;
+      }
+      if (state_ == UiState::kSettings) {
+        onSettingsTap(x, y);
         return true;
       }
       return false;
@@ -50,12 +70,18 @@ class UiManager {
     return true;
   }
 
-  // Call regularly (about 20 Hz). Draws the active screen when it changed and
-  // closes it after the screen timeout.
+  // Call regularly (about 20 Hz). Draws the active screen when it changed,
+  // saves changed settings and closes the screen after the screen timeout.
   void update(uint32_t now_ms, bool touching) {
+    // write the flash once the user stopped tapping - / +, not at every tap
+    if (settings_dirty_ && now_ms - settings_changed_ms_ >= 1000) {
+      flushSettings();
+    }
     if (state_ == UiState::kFace) return;
     if (touching) last_touch_ms_ = now_ms;
-    if (now_ms - last_touch_ms_ >= screen_timeout_ms) {
+    uint32_t timeout =
+        stackchan::settings::screenTimeoutMs(settings.screen_timeout_idx);
+    if (timeout != 0 && now_ms - last_touch_ms_ >= timeout) {
       moveTo(UiState::kFace);
       return;
     }
@@ -96,11 +122,13 @@ class UiManager {
   };
 
   static bool isImplemented(UiState s) {
-    return s == UiState::kFace || s == UiState::kExpression;
+    return s == UiState::kFace || s == UiState::kExpression ||
+           s == UiState::kSettings;
   }
 
   void moveTo(UiState next) {
     M5_LOGI("ui: %s -> %s", stateName(state_), stateName(next));
+    if (state_ == UiState::kSettings) flushSettings();  // leaving: save now
     state_ = next;
     dirty_ = true;
     if (next == UiState::kFace) {
@@ -150,12 +178,25 @@ class UiManager {
       }
     }
     canvas_.fillScreen(TFT_BLACK);
+    if (state_ == UiState::kSettings) {
+      drawSettings();
+    } else {
+      drawExpression();
+    }
+    canvas_.pushSprite(&M5.Display, 0, 0);
+  }
+
+  void drawTitle(const char* title, const char* close_label) {
     canvas_.setTextDatum(textdatum_t::middle_left);
     canvas_.setTextColor(TFT_WHITE, TFT_BLACK);
-    canvas_.drawString("Expression", 10, kTitleH / 2, &fonts::Font4);
+    canvas_.drawString(title, 10, kTitleH / 2, &fonts::Font4);
     canvas_.setTextDatum(textdatum_t::middle_right);
-    canvas_.drawString("close >", 312, kTitleH / 2, &fonts::Font2);
+    canvas_.drawString(close_label, 312, kTitleH / 2, &fonts::Font2);
     canvas_.drawFastHLine(0, kTitleH - 1, 320, TFT_DARKGREY);
+  }
+
+  void drawExpression() {
+    drawTitle("Expression", "close >");
 
     const int cw = 320 / kCols;
     const int ch = (240 - kTitleH) / kRows;
@@ -174,10 +215,113 @@ class UiManager {
       canvas_.setTextColor(TFT_WHITE, fill);
       canvas_.drawString(c.label, cx + cw / 2, cy + ch / 2, &fonts::Font2);
     }
-    canvas_.pushSprite(&M5.Display, 0, 0);
+  }
+
+  // ---- Settings screen: four rows under the title ----
+  static constexpr int kSettingRows = 4;
+  static constexpr int kRowH = (240 - kTitleH) / kSettingRows;  // 51
+  enum SettingRow { kRowFace = 0, kRowVolume, kRowBrightness, kRowTimeout };
+  static constexpr int kMinusX0 = 124, kMinusX1 = 176;  // tap area of "-"
+  static constexpr int kPlusX0 = 256;                   // tap area of "+"
+  static constexpr int kBarX0 = 180, kBarX1 = 252;
+
+  void onSettingsTap(int16_t x, int16_t y) {
+    using namespace stackchan::settings;
+    if (y < kTitleH) {
+      if (x >= 320 - 60) moveTo(UiState::kFace);  // the close handle
+      return;
+    }
+    int row = (y - kTitleH) / kRowH;
+    int delta = (x >= kPlusX0) ? kStep : (x >= kMinusX0 && x < kMinusX1) ? -kStep : 0;
+    switch (row) {
+      case kRowFace:
+        if (settings_actions_.changeFace) settings_actions_.changeFace(1);
+        break;
+      case kRowVolume:
+        if (delta == 0) return;
+        settings.volume = stepValue(settings.volume, delta, 0, 255);
+        changed();
+        break;
+      case kRowBrightness:
+        if (delta == 0) return;
+        settings.brightness =
+            stepValue(settings.brightness, delta, kBrightnessMin, 255);
+        changed();
+        break;
+      case kRowTimeout:
+        settings.screen_timeout_idx = nextScreenTimeout(settings.screen_timeout_idx);
+        changed();
+        break;
+      default:
+        return;
+    }
+    draw();
+  }
+
+  void changed() {
+    if (settings_actions_.apply) settings_actions_.apply(settings);
+    settings_dirty_ = true;
+    settings_changed_ms_ = millis();
+  }
+
+  void flushSettings() {
+    if (settings_dirty_ && settings_actions_.save) {
+      settings_actions_.save(settings);
+    }
+    settings_dirty_ = false;
+  }
+
+  void drawSettings() {
+    using namespace stackchan::settings;
+    drawTitle("Settings", "close v");
+    char buf[16];
+    for (int r = 0; r < kSettingRows; ++r) {
+      int y = kTitleH + r * kRowH;
+      canvas_.drawFastHLine(0, y + kRowH - 1, 320, 0x2104);
+      canvas_.setTextColor(TFT_WHITE, TFT_BLACK);
+      canvas_.setTextDatum(textdatum_t::middle_left);
+      const char* label = r == kRowFace ? "Face type"
+                          : r == kRowVolume ? "Volume"
+                          : r == kRowBrightness ? "Brightness"
+                                                : "Screen timeout";
+      canvas_.drawString(label, 10, y + kRowH / 2, &fonts::Font2);
+      canvas_.setTextDatum(textdatum_t::middle_right);
+      if (r == kRowFace || r == kRowTimeout) {
+        if (r == kRowFace) {
+          snprintf(buf, sizeof(buf), "%u / %u (tap)",
+                   (settings_actions_.faceIndex ? settings_actions_.faceIndex() : 0) + 1,
+                   settings_actions_.face_count);
+        } else if (screenTimeoutMs(settings.screen_timeout_idx) == 0) {
+          snprintf(buf, sizeof(buf), "never (tap)");
+        } else {
+          snprintf(buf, sizeof(buf), "%u s (tap)",
+                   kScreenTimeoutsSec[settings.screen_timeout_idx]);
+        }
+        canvas_.drawString(buf, 312, y + kRowH / 2, &fonts::Font2);
+      } else {
+        uint8_t v = r == kRowVolume ? settings.volume : settings.brightness;
+        uint8_t lo = r == kRowVolume ? 0 : kBrightnessMin;
+        drawButton(kMinusX0 + 4, y + 4, kMinusX1 - kMinusX0 - 8, kRowH - 9, "-");
+        drawButton(kPlusX0 + 4, y + 4, 320 - kPlusX0 - 8, kRowH - 9, "+");
+        int w = (kBarX1 - kBarX0) * (v - lo) / (255 - lo);
+        canvas_.drawRect(kBarX0, y + kRowH / 2 - 6, kBarX1 - kBarX0, 12, TFT_DARKGREY);
+        canvas_.fillRect(kBarX0, y + kRowH / 2 - 6, w, 12, TFT_GREEN);
+      }
+    }
+  }
+
+  void drawButton(int x, int y, int w, int h, const char* text) {
+    canvas_.fillRoundRect(x, y, w, h, 8, 0x2104);
+    canvas_.drawRoundRect(x, y, w, h, 8, TFT_DARKGREY);
+    canvas_.setTextColor(TFT_WHITE, 0x2104);
+    canvas_.setTextDatum(textdatum_t::middle_center);
+    canvas_.drawString(text, x + w / 2, y + h / 2, &fonts::Font4);
   }
 
   ExpressionActions actions_;
+  SettingsActions settings_actions_;
+  bool settings_dirty_ = false;
+  uint32_t settings_changed_ms_ = 0;
   UiState state_ = UiState::kFace;
   M5Canvas canvas_{&M5.Display};
   bool dirty_ = false;

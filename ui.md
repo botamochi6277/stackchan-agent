@@ -137,7 +137,7 @@ A vertical list, one row per setting, scrolled by dragging (up/down). Tap a row 
 +--------------------------------------------+
 ```
 
-Rows have three kinds: **toggle** (tap), **slider** (drag or tap +/-), **choice** (tap opens a list or cycles).
+Rows have three kinds: **toggle** (tap), **slider** (tap the "-" / "+" buttons, 16 steps; no dragging, because a horizontal drag would be taken as a swipe), **choice** (tap cycles through the values). As built in phase 3 there are four rows without scrolling: face type (choice), volume and brightness (sliders), screen timeout (choice).
 
 | setting | type | NVS key (uint8 unless noted) | needs |
 | --- | --- | --- | --- |
@@ -248,7 +248,7 @@ Each phase is one PR and must build for `m5stack-cores3-stackchan-body` and pass
 | --- | --- | --- |
 | 1 | `UiGesture.hpp`, `UiState.hpp` + host tests (`test/test_ui_gesture.cpp`, `test_ui_state.cpp`). Wire the recognizer into `M5_update`, log the gestures only (the old flick handling stays for now). | Swipes in four directions appear in the serial log; the old flicks still work; host tests pass. |
 | 2 | `UiManager`, `Screen`, `ExpressionScreen`: swipe left opens Expression, swipe right (or the close handle) returns; face paused while a screen is open; 60 s screen timeout (fixed value for now). Remove the expression flick from `M5_update` and add the manual-expression hold. Until Settings exists (phase 3), swipe up / down on the face still changes the face as a stopgap; the manual hold is a fixed 60 s (Q7 stays open). **This is the first release scope (Q2).** | Expression is chosen on its screen and kept on the face; the flick no longer changes it; the screen returns to the face after 60 s without touch; the face resumes with no flicker; no leak after 100 open/close cycles (free heap logged). |
-| 3 | `Settings`, `SettingsStore`, `SettingsScreen` with **volume, brightness and face type** (Q4). Move `face` into the same store; the face-type flick is removed. `ui_timeout` becomes a setting here. Swipe up opens Settings. | Values survive a power cycle; stored data of the previous firmware (only `face`) still loads. |
+| 3 (built) | `Settings`, `SettingsStore`, `SettingsScreen` with **volume, brightness and face type** (Q4). Move `face` into the same store; the face-type flick is removed. `ui_timeout` becomes a setting here. Swipe up opens Settings. | Values survive a power cycle; stored data of the previous firmware (only `face`) still loads. |
 | 3b | `AboutScreen` (build flags `AGENT_VERSION` etc. in `platformio.ini`) and `StatusScreen` (real battery / uptime / heap); swipe right opens About, swipe down opens Status. | About shows the version; Status opens and closes; both return after the screen timeout. |
 | 4 | More settings (voice character, voice on/off, servo on/off, sleep timeout) with `apply()` into `ExpressionVoice`, animation, `Behavior`. | Each setting takes effect immediately and after a reboot. |
 | 5 | Polish: drag-following transition, idle timeout, scroll inertia, Behavior integration. | Panels feel smooth (>= 20 fps while dragging); the robot does not sleep inside a panel. |
@@ -282,3 +282,11 @@ Q1 to Q6 are decided (struck through, kept for the record); Q7 to Q9 are open:
 - `src/main.cpp`: `M5_update` (touch handling), `Facial_Update`, `changeFace()`.
 - `include/FaceSettings.hpp`, `include/FaceSettingsStore.hpp`: the persistence pattern to generalize.
 - M5Unified `m5::touch_detail_t`: `base_x`, `base_y`, `distanceX()`, `distanceY()`, `isDragging()`, `wasFlicked()`.
+
+## 10. Implementation notes (phase 3)
+
+- Brightness has a lower limit (`kBrightnessMin` = 16) so the UI cannot be made unreadable.
+- Changed values are applied at once and written to the flash one second after the last tap (or when the screen is left), not at every tap.
+- The volume has no sound preview yet (it would stop the microphone, see 5.4); it takes effect with the next voice.
+- Face type: a tap switches to the next face (the face is not visible behind the screen; the number shows which one). The up / down flick on the face is gone.
+- Not yet: swipe down (Status) and swipe right (About) do nothing.

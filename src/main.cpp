@@ -23,6 +23,7 @@
 #include "Behavior.hpp"
 #include "ExpressionVoice.hpp"
 #include "FaceSettingsStore.hpp"
+#include "SettingsStore.hpp"
 #include "SoundMonitor.hpp"
 #include "UiGesture.hpp"
 #include "UiManager.hpp"
@@ -92,6 +93,7 @@ Face* faces[NUM_FACES];
 uint8_t face_idx = 0;
 const uint8_t kDefaultFaceIdx = 2;  // used when no face is saved
 stackchan::settings::FaceSettingsStore face_settings;
+stackchan::settings::SettingsStore ui_settings_store;
 
 // Swipe-navigated screens (ui.md). A manually chosen expression is held for
 // this long before the behavior controller may change it again.
@@ -159,7 +161,10 @@ void setup() {
 
   // M5.Log.setLogLevel(m5::log_target_serial, ESP_LOG_VERBOSE);
 
-  M5.Lcd.setBrightness(150);
+  // volume, brightness and screen timeout saved by the Settings screen
+  ui_manager.settings = ui_settings_store.load();
+  M5.Lcd.setBrightness(ui_manager.settings.brightness);
+  expression_voice.volume = ui_manager.settings.volume;
   M5.Lcd.clear();
 
   M5.Display.drawString("Smart", 10, 10, &fonts::Font4);
@@ -283,24 +288,14 @@ void setup() {
                }
                auto g = gesture_recognizer.update(t.isPressed(), t.x, t.y,
                                                   millis());
-               bool used = false;
                if (g != stackchan::ui::Gesture::kNone) {
                  M5_LOGI("gesture: %s (start %d,%d)",
                          stackchan::ui::gestureName(g),
                          gesture_recognizer.startX(),
                          gesture_recognizer.startY());
-                 used = ui_manager.onGesture(g, gesture_recognizer.startX(),
+                 ui_manager.onGesture(g, gesture_recognizer.startX(),
                                              gesture_recognizer.startY(),
                                              millis());
-                 if (!used) {
-                   // Until the Settings screen exists, up / down on the face
-                   // still changes the face (ui.md phase 3 removes this).
-                   if (g == stackchan::ui::Gesture::kSwipeDown) {
-                     changeFace(-1);
-                   } else if (g == stackchan::ui::Gesture::kSwipeUp) {
-                     changeFace(1);
-                   }
-                 }
                }
              }
 
@@ -575,5 +570,16 @@ void initUi() {
     return display.getExpressionWeight().get(Expression::kBlush) > 128;
   };
   actions.autoMode = [] { manual_expression_until_ms = 0; };
-  ui_manager.begin(actions);
+  stackchan::ui::SettingsActions settings_actions;
+  settings_actions.faceIndex = [] { return face_idx; };
+  settings_actions.face_count = NUM_FACES;
+  settings_actions.changeFace = [](int8_t delta) { changeFace(delta); };
+  settings_actions.apply = [](const stackchan::settings::UiSettings& s) {
+    M5.Lcd.setBrightness(s.brightness);
+    expression_voice.volume = s.volume;
+  };
+  settings_actions.save = [](const stackchan::settings::UiSettings& s) {
+    ui_settings_store.save(s);
+  };
+  ui_manager.begin(actions, settings_actions);
 }
