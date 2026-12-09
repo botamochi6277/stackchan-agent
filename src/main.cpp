@@ -126,6 +126,10 @@ void setup() {
   // started automatically, and the ESP-IDF log goes to UART0, which is not
   // connected to the USB port. Start Serial and send the log to it.
   Serial.begin(115200);
+  // Never wait for the host to read the log. With the USB cable plugged in but
+  // no monitor open, a full TX buffer blocks every write for up to 2 s (20 x
+  // 100 ms), which stalls the whole cooperative loop (face, touch, servos).
+  Serial.setTxTimeoutMs(0);
   Serial.setDebugOutput(true);
   esp_log_level_set("*", ESP_LOG_INFO);  // the default level of the prebuilt libraries is ERROR
   esp_log_set_vprintf([](const char* format, va_list args) -> int {
