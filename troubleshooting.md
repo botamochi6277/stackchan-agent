@@ -18,11 +18,11 @@ If it happens again, check the touch screen with the demo of stackchan-display o
 
 Symptom: with the USB cable plugged in (power from the PC) but no serial monitor open, the face stops blinking and the touch does not react from time to time. It does not happen while a monitor is open. This is different from the entry above: the whole loop is stalled, not only the touch.
 
-Cause (found in the source of Arduino-ESP32 3.3.12, `HWCDC::write()`; not yet confirmed on the device): when the USB is plugged but the host does not read, the TX buffer of the USB-Serial/JTAG fills up, and then every `Serial` write waits up to 20 x 100 ms = 2 s. The ESP-IDF log and `M5_LOGx()` both go through `Serial`, and the tasks run cooperatively in `loop()`, so each log line stalls the face, the touch and the servos.
+Cause (found in the source of Arduino-ESP32 3.3.12, `HWCDC::write()`; confirmed on the device, the stalls stopped with the fix below): when the USB is plugged but the host does not read, the TX buffer of the USB-Serial/JTAG fills up, and then every `Serial` write waits up to 20 x 100 ms = 2 s. The ESP-IDF log and `M5_LOGx()` both go through `Serial`, and the tasks run cooperatively in `loop()`, so each log line stalls the face, the touch and the servos.
 
 Solution: `Serial.setTxTimeoutMs(0)` right after `Serial.begin()` in `setup()`: a log that cannot be sent is dropped and nothing waits.
 
-If it still happens, add a watchdog that shows the name of the task that stopped (planned, not implemented).
+If it comes back, add a watchdog that shows the name of the task that stopped (not implemented).
 
 ## The firmware crashes right after the splash screen
 
