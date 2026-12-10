@@ -308,6 +308,6 @@ Open:
 A toggle at the bottom of the Settings screen (NVS key `silent`, off by default, kept over a power cycle). While it is on:
 
 - **no voice**: `ExpressionVoice::muted` stops the sounds of the expressions (the speech balloon text is still shown);
-- **no servo motion**: `motionAllowed()` is false, so the animation controller is paused, Behavior motion requests and the BtnC demo motion are dropped, and the head does not go home or nod at start-up.
+- **no servo motion, and the servos are released (limp)**: `motionAllowed()` is false, so the animation controller is paused, Behavior motion requests and the BtnC demo motion are dropped, and the head does not go home or nod at start-up. The torque is turned off with `M5StackChan.Motion.setTorqueEnabled(false)` (at start-up and when the mode is turned on), so the head can be moved by hand; turning the mode off gives the torque back. The StackChan-BSP also releases the torque by itself when the head is at rest (`setAutoTorqueReleaseEnabled`, on by default), so the difference is mainly while a motion is running.
 
 The face, the touch screen and the screens work as usual.
