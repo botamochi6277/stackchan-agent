@@ -37,6 +37,15 @@ int main() {
   CHECK(fixed.brightness == kBrightnessMin);
   CHECK(fixed.screen_timeout_idx == d.screen_timeout_idx);
 
+  // silent mode: off by default, any value above 1 falls back to off
+  CHECK(d.silent == 0);
+  UiSettings sil;
+  sil.silent = 1;
+  CHECK(sanitize(sil).silent == 1);
+  sil.silent = 7;
+  CHECK(sanitize(sil).silent == 0);
+  CHECK(!(sil == d));
+
   // stepValue clamps
   CHECK(stepValue(128, kStep, 0, 255) == 144);
   CHECK(stepValue(250, kStep, 0, 255) == 255);
