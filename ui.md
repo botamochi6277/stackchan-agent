@@ -302,3 +302,12 @@ Open:
 - About: the lines come from build flags in `platformio.ini` (`AGENT_VERSION`, `DISPLAY_LIB_VERSION`, `VOICE_LIB_VERSION`, `PINNED_M5UNIFIED_VERSION`), `__DATE__` / `__TIME__`, `ESP_ARDUINO_VERSION_*` and `ESP.getSdkVersion()`. `M5UNIFIED_VERSION` could not be used as a name: M5Unified defines it itself. Edit the flags by hand with the tags of `lib_deps_external`.
 - Status: battery (level, charging, voltage), mood (the expression with the largest weight), behavior state, microphone noise floor, uptime, free heap and PSRAM. It is redrawn twice a second while open (`StatusSnapshot`, filled by `fillStatus()` in `main.cpp`).
 - Swipe right opens About, swipe down opens Status; both return with the opposite swipe, the close handle, or the screen timeout.
+
+## 12. Silent mode
+
+A toggle at the bottom of the Settings screen (NVS key `silent`, off by default, kept over a power cycle). While it is on:
+
+- **no voice**: `ExpressionVoice::muted` stops the sounds of the expressions (the speech balloon text is still shown);
+- **no servo motion, and the servos are released (limp)**: `motionAllowed()` is false, so the animation controller is paused, Behavior motion requests and the BtnC demo motion are dropped, and the head does not go home or nod at start-up. The torque is turned off with `M5StackChan.Motion.setTorqueEnabled(false)` (at start-up and when the mode is turned on), so the head can be moved by hand; turning the mode off gives the torque back. The StackChan-BSP also releases the torque by itself when the head is at rest (`setAutoTorqueReleaseEnabled`, on by default), so the difference is mainly while a motion is running.
+
+The face, the touch screen and the screens work as usual.

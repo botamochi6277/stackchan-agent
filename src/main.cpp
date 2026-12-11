@@ -118,8 +118,10 @@ stackchan::ui::UiManager ui_manager;
 // the head does not move while the user is operating it.
 const unsigned long kAnimationQuietMs = 10000;
 unsigned long last_screen_touch_ms = 0;
+bool silent_applied = false;  // silent mode as last sent to the servos
 bool screen_touched_once = false;
 bool motionAllowed() {
+  if (ui_manager.settings.silent) return false;  // silent mode
   if (!ui_manager.isFaceVisible()) return false;
   return !screen_touched_once ||
          millis() - last_screen_touch_ms >= kAnimationQuietMs;
@@ -179,6 +181,7 @@ void setup() {
   ui_manager.settings = ui_settings_store.load();
   M5.Lcd.setBrightness(ui_manager.settings.brightness);
   expression_voice.volume = ui_manager.settings.volume;
+  expression_voice.muted = ui_manager.settings.silent != 0;
   M5.Lcd.clear();
 
   M5.Display.drawString("Smart", 10, 10, &fonts::Font4);
@@ -254,7 +257,12 @@ void setup() {
   // delay(1000);  // wait for servo to move
 
   // initial move
-  M5StackChan.Motion.goHome(500);
+  if (!ui_manager.settings.silent) {  // silent mode: the head does not move
+    M5StackChan.Motion.goHome(500);
+  } else {
+    M5StackChan.Motion.setTorqueEnabled(false);  // limp from the start
+  }
+  silent_applied = ui_manager.settings.silent != 0;
 
   // register animation clips
   anim_controller.setClip((unsigned short)AnimationName::kLookFront,
@@ -441,7 +449,9 @@ void setup() {
       ->startFps(ANIMATION_FPS);
 
   display.getSpeechBalloon().setText("");  // hide speech balloon
-  anim_controller.play((unsigned short)AnimationName::kNod);
+  if (motionAllowed()) {
+    anim_controller.play((unsigned short)AnimationName::kNod);
+  }
   if (!M5.Touch.isEnabled()) {
     M5_LOGW("Touch is not enabled");
   }
@@ -620,6 +630,13 @@ void initUi() {
   settings_actions.apply = [](const stackchan::settings::UiSettings& s) {
     M5.Lcd.setBrightness(s.brightness);
     expression_voice.volume = s.volume;
+    expression_voice.muted = s.silent != 0;
+    // silent mode releases the servos (the head can be moved by hand); turning
+    // it off gives the torque back so the next motion works
+    if ((s.silent != 0) != silent_applied) {
+      silent_applied = s.silent != 0;
+      M5StackChan.Motion.setTorqueEnabled(!silent_applied);
+    }
   };
   settings_actions.save = [](const stackchan::settings::UiSettings& s) {
     ui_settings_store.save(s);

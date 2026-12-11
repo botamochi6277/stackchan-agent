@@ -286,9 +286,10 @@ class UiManager {
   }
 
   // ---- Settings screen: four rows under the title ----
-  static constexpr int kSettingRows = 4;
-  static constexpr int kRowH = (240 - kTitleH) / kSettingRows;  // 51
-  enum SettingRow { kRowFace = 0, kRowVolume, kRowBrightness, kRowTimeout };
+  static constexpr int kSettingRows = 5;
+  static constexpr int kRowH = (240 - kTitleH) / kSettingRows;  // 40
+  enum SettingRow { kRowFace = 0, kRowVolume, kRowBrightness, kRowTimeout,
+                    kRowSilent };
   static constexpr int kMinusX0 = 124, kMinusX1 = 176;  // tap area of "-"
   static constexpr int kPlusX0 = 256;                   // tap area of "+"
   static constexpr int kBarX0 = 180, kBarX1 = 252;
@@ -314,6 +315,10 @@ class UiManager {
         if (delta == 0) return;
         settings.brightness =
             stepValue(settings.brightness, delta, kBrightnessMin, 255);
+        changed();
+        break;
+      case kRowSilent:
+        settings.silent = settings.silent ? 0 : 1;
         changed();
         break;
       case kRowTimeout:
@@ -351,14 +356,17 @@ class UiManager {
       const char* label = r == kRowFace ? "Face type"
                           : r == kRowVolume ? "Volume"
                           : r == kRowBrightness ? "Brightness"
-                                                : "Screen timeout";
+                          : r == kRowTimeout ? "Screen timeout"
+                                             : "Silent mode";
       canvas_.drawString(label, 10, y + kRowH / 2, &fonts::Font2);
       canvas_.setTextDatum(textdatum_t::middle_right);
-      if (r == kRowFace || r == kRowTimeout) {
+      if (r == kRowFace || r == kRowTimeout || r == kRowSilent) {
         if (r == kRowFace) {
           snprintf(buf, sizeof(buf), "%u / %u (tap)",
                    (settings_actions_.faceIndex ? settings_actions_.faceIndex() : 0) + 1,
                    settings_actions_.face_count);
+        } else if (r == kRowSilent) {
+          snprintf(buf, sizeof(buf), "%s (tap)", settings.silent ? "ON" : "off");
         } else if (screenTimeoutMs(settings.screen_timeout_idx) == 0) {
           snprintf(buf, sizeof(buf), "never (tap)");
         } else {

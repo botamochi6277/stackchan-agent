@@ -21,6 +21,7 @@ class SettingsStore {
     s.brightness = prefs.getUChar(kKeyBrightness, s.brightness);
     s.screen_timeout_idx =
         prefs.getUChar(kKeyScreenTimeout, s.screen_timeout_idx);
+    s.silent = prefs.getUChar(kKeySilent, s.silent);
     prefs.end();
     return sanitize(s);
   }
@@ -34,6 +35,7 @@ class SettingsStore {
     put(prefs, kKeyVolume, s.volume);
     put(prefs, kKeyBrightness, s.brightness);
     put(prefs, kKeyScreenTimeout, s.screen_timeout_idx);
+    put(prefs, kKeySilent, s.silent);
     prefs.end();
   }
 

@@ -42,6 +42,8 @@ class ExpressionVoice {
   uint8_t volume = 128;
   /// whether going back to the neutral face makes a sound
   bool voice_neutral = false;
+  /// true: no sound is played (silent mode)
+  bool muted = false;
 
   /**
    * @param mic_enabled true if the microphone is running, so it is stopped
@@ -58,6 +60,9 @@ class ExpressionVoice {
       return;
     }
     last_expression_ = expression;
+    if (muted) {
+      return;
+    }
     if (!voice_neutral && expression == stackchan::display::Expression::kNeutral) {
       return;
     }
